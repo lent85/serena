@@ -7,8 +7,9 @@ import socket
 import threading
 import urllib.error
 import urllib.request
+from datetime import datetime
 from html import escape
-from typing import TYPE_CHECKING, Any, Self
+from typing import TYPE_CHECKING, Any, Literal, Self
 
 from flask import Flask, Response, redirect, request, send_from_directory
 from pydantic import BaseModel
@@ -134,6 +135,18 @@ class RequestCancelTaskExecution(BaseModel):
     task_id: int
 
 
+class ResponseInstanceStatus(BaseModel):
+    """Live execution and project status of a single Serena dashboard instance."""
+
+    project: str | None
+    project_path: str | None
+    is_running: bool
+    active_task_name: str | None
+    queued_count: int
+    last_execution_succeeded: bool | None
+    state: Literal["running", "error", "idle"]
+
+
 class QueuedExecution(BaseModel):
     task_id: int
     is_running: bool
@@ -225,6 +238,8 @@ class SerenaDashboardAPI:
         self._tool_names = tool_names
         self._agent = agent
         self._host = host
+        self._port: int | None = None
+        self._started_at: str = datetime.now().isoformat(timespec="seconds")
         self._app = Flask(self.__class__.__name__)
         if trusted_hosts:
             self._app.config["TRUSTED_HOSTS"] = trusted_hosts
@@ -285,6 +300,26 @@ class SerenaDashboardAPI:
         @self._app.route("/heartbeat", methods=["GET"])
         def get_heartbeat() -> dict[str, Any]:
             return {"status": "alive"}
+
+        @self._app.route("/instance_status", methods=["GET"])
+        def get_instance_status() -> dict[str, Any]:
+            return self._get_instance_status().model_dump()
+
+        @self._app.route("/api/instances", methods=["GET"])
+        def get_instances_standalone() -> dict[str, Any]:
+            status = self._get_instance_status()
+            return {
+                "mode": "standalone",
+                "focus_request": None,
+                "instances": [
+                    {
+                        "port": self._port or self.BASE_PORT,
+                        "api_base": "",
+                        "started_at": self._started_at,
+                        **status.model_dump(),
+                    }
+                ],
+            }
 
         @self._app.route("/get_log_messages", methods=["POST"])
         def get_log_messages() -> dict[str, Any]:
@@ -520,6 +555,39 @@ class SerenaDashboardAPI:
                 return {"status": "success", "message": f"Marked news snippet {news_snippet_id} as read"}
             except Exception as e:
                 return {"status": "error", "message": str(e)}
+
+    def _get_instance_status(self) -> ResponseInstanceStatus:
+        """Collect current project and task execution status without blocking on the task executor."""
+        project = self._agent.get_active_project()
+        project_name = project.project_name if project else None
+        project_path = str(project.project_root) if project else None
+
+        current_tasks = [t for t in self._agent.get_current_tasks() if t.logged]
+        running_task = next((t for t in current_tasks if t.is_running), None)
+        is_running = len(current_tasks) > 0
+        active_task_name = running_task.name if running_task is not None else (current_tasks[0].name if current_tasks else None)
+        queued_count = len(current_tasks)
+
+        last_task = self._agent.get_last_executed_task()
+        last_execution_succeeded = last_task.finished_successfully() if (last_task is not None and last_task.logged) else None
+
+        state: Literal["running", "error", "idle"]
+        if is_running:
+            state = "running"
+        elif last_execution_succeeded is False:
+            state = "error"
+        else:
+            state = "idle"
+
+        return ResponseInstanceStatus(
+            project=project_name,
+            project_path=project_path,
+            is_running=is_running,
+            active_task_name=active_task_name,
+            queued_count=queued_count,
+            last_execution_succeeded=last_execution_succeeded,
+            state=state,
+        )
 
     def _get_log_messages(self, request_log: RequestLog) -> ResponseLog:
         messages = self._memory_log_handler.get_log_messages(from_idx=request_log.start_idx)
@@ -856,6 +924,7 @@ class SerenaDashboardAPI:
         """
         Runs the dashboard on the given host and port and returns the port number.
         """
+        self._port = port
         # patch flask.cli.show_server to avoid printing the server info
         from flask import cli
 
@@ -867,6 +936,7 @@ class SerenaDashboardAPI:
 
     def run_in_thread(self) -> tuple[threading.Thread, int]:
         port = self._find_first_free_port(self.BASE_PORT, self._host)
+        self._port = port
         log.info("Starting dashboard (listen_address=%s, port=%d)", self._host, port)
         thread = threading.Thread(target=lambda: self.run(port=port), daemon=True)
         thread.start()

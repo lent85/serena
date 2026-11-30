@@ -58,7 +58,7 @@ class WebViewWithTray:
         self._app_id = app_id
 
         self.window: webview.Window
-        self._tray_icon: Any
+        self._tray_icon: Any = None
         self._quitting = False
         self._app_icon_path = app_icon_path
         self._tray_icon_path = tray_icon_path
@@ -81,7 +81,7 @@ class WebViewWithTray:
         if self._app_id is not None and sys.platform == "win32":
             import ctypes
 
-            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("oraios.serena")
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(self._app_id)
 
         if self._use_tray:
             self.window.events.closing += self._on_closing
@@ -182,14 +182,23 @@ class WebViewWithTray:
         self._hide_window()
         return False  # prevent the window from actually closing
 
+    def show_window(self) -> None:
+        """Bring the existing web view window to the foreground."""
+        self._show_window()
+
+    def terminate(self) -> None:
+        """Terminate the viewer application and its tray icon."""
+        self._terminate()
+
     def _terminate(self) -> None:
         """
         Terminates the viewer application and the tray icon
         """
         self._quitting = True
         try:
-            if self._tray_icon:
-                self._tray_icon.stop()
+            tray_icon = getattr(self, "_tray_icon", None)
+            if tray_icon:
+                tray_icon.stop()
         finally:
             if self.window:
                 self.window.destroy()

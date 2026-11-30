@@ -4,7 +4,6 @@ The Serena Model Context Protocol (MCP) Server
 # SPDX-License-Identifier: GPL-3.0-or-later
 
 import json
-import multiprocessing
 import os
 import platform
 import signal
@@ -20,7 +19,6 @@ from logging import Logger
 from typing import TYPE_CHECKING, Optional, TypeVar, cast
 
 import requests
-import webview
 from sensai.util import logging
 from sensai.util.helper import mark_used
 from sensai.util.logging import LogTime
@@ -484,107 +482,105 @@ class DashboardManager:
 
         self._port = port
         self._mode = mode
-        self._dashboard_viewer_process: multiprocessing.Process | None = None
-        self._tray_manager_lock = threading.Lock()
+        self._hub_lock = threading.Lock()
+        self._registered_with_hub = False
 
         dashboard_host = host_listen_address
         if dashboard_host == "0.0.0.0":
             dashboard_host = "localhost"
-        self.url = f"http://{dashboard_host}:{port}/dashboard/index.html"
+        self._instance_url = f"http://{dashboard_host}:{port}/dashboard/index.html"
+        self.url = SerenaDashboardTrayManager.get_dashboard_url()
 
-        # handle startup
+        should_open = open_dashboard_on_launch and system_has_usable_display()
+        if open_dashboard_on_launch and not should_open:
+            log.info("Not opening the Serena dashboard because no usable display was detected.")
+
+        # route all interface modes through the singleton hub so only one dashboard window ever opens
         match self._mode:
             case self.Mode.WEBVIEW:
-                self._start_dashboard_viewer(minimized=not open_dashboard_on_launch)
+                enable_tray, use_pywebview, start_minimized = True, True, not should_open
             case self.Mode.TRAY_MANAGER:
-                init_fn = lambda: self._tray_manager_register(open_on_launch=open_dashboard_on_launch, active_project=active_project)
-                threading.Thread(target=init_fn, name="init-DashboardTrayManager", daemon=True).start()
+                enable_tray, use_pywebview, start_minimized = True, False, False
             case self.Mode.BROWSER:
-                if open_dashboard_on_launch:
-                    if not system_has_usable_display():
-                        log.info("Not opening the Serena dashboard because no usable display was detected.")
-                    else:
-                        self.open_dashboard_in_browser()
+                enable_tray, use_pywebview, start_minimized = False, False, False
+
+        init_fn = lambda: self._hub_register(
+            open_on_launch=should_open,
+            active_project=active_project,
+            enable_tray=enable_tray,
+            use_pywebview=use_pywebview,
+            start_minimized=start_minimized,
+        )
+        threading.Thread(target=init_fn, name="init-DashboardHub", daemon=True).start()
 
     def open_dashboard_in_browser(self) -> None:
+        with self._hub_lock:
+            is_registered = self._registered_with_hub
+        if is_registered and SerenaDashboardTrayManager.request_open_dashboard(port=self._port):
+            return
         open_url_in_browser(self.url, use_subprocess=True)
 
-    @staticmethod
-    def _start_dashboard_viewer_process_function(url: str, minimized: bool, parent_process_id: int) -> None:
+    def _hub_register(
+        self,
+        *,
+        open_on_launch: bool,
+        active_project: Project | None,
+        enable_tray: bool,
+        use_pywebview: bool,
+        start_minimized: bool,
+    ) -> None:
         """
-        Main function of the subprocess for starting the dashboard viewer
+        Ensure the singleton dashboard hub is running and register this instance with it.
+        Falls back to opening the instance URL directly if the hub cannot be reached.
         """
-        try:
-            SerenaDashboardViewer(url, start_minimized=minimized, parent_process_id=parent_process_id).run()
-        except webview.errors.WebViewException as e:
-            log.warning(f"Could not open Serena Dashboard viewer. Cause:\n{e}")
-            # Fall back to opening the browser window if the window was supposed to be shown directly
-            if not minimized:
-                open_url_in_browser(url, use_subprocess=True)
-
-    def _start_dashboard_viewer(self, minimized: bool) -> None:
-        """
-        Starts the dashboard viewer (in a separate process) or, if the current platform does not support it,
-        opens the dashboard in the default web browser.
-
-        :param minimized: whether the dashboard viewer should be started minimized (if supported on the current platform).
-            If the viewer is not supported on the current platform, then this controls whether to open the browser window.
-        """
-        self._dashboard_viewer_process = multiprocessing.Process(
-            target=self._start_dashboard_viewer_process_function, args=(self.url, minimized, os.getpid()), daemon=True
-        )
-        self._dashboard_viewer_process.start()
-
-    def _tray_manager_register(self, open_on_launch: bool, active_project: Project | None) -> None:
-        """
-        Ensure the tray manager is running and register this dashboard instance with it.
-
-        If the current platform supports the native tray manager, this method starts
-        the manager (if not already running) and registers the instance. Otherwise,
-        it falls back to opening the dashboard in the default web browser.
-
-        :param open_on_launch: whether the dashboard should be opened immediately
-        """
-        with LogTime("Dashboard tray manager initialisation"):
-            with self._tray_manager_lock:
-                # ensure the singleton tray manager process is running
-                SerenaDashboardTrayManager.ensure_running()
-
-                # determine the current project name (if any)
-                project_name = active_project.project_name if active_project is not None else None
-
-                # register this instance with the tray manager
-                SerenaDashboardTrayManager.register_instance(
-                    port=self._port,
-                    dashboard_url=self.url,
-                    project=project_name,
-                    started_at=datetime.now().isoformat(timespec="seconds"),
-                    open_viewer=open_on_launch,
+        with LogTime("Dashboard hub initialisation"):
+            with self._hub_lock:
+                hub_ready = SerenaDashboardTrayManager.ensure_running(
+                    enable_tray=enable_tray,
+                    use_pywebview=use_pywebview,
+                    start_minimized=start_minimized,
                 )
+
+                project_name = active_project.project_name if active_project is not None else None
+                project_path = str(active_project.project_root) if active_project is not None else None
+
+                registered = False
+                if hub_ready:
+                    registered = SerenaDashboardTrayManager.register_instance(
+                        port=self._port,
+                        dashboard_url=self._instance_url,
+                        project=project_name,
+                        project_path=project_path,
+                        started_at=datetime.now().isoformat(timespec="seconds"),
+                        open_viewer=open_on_launch,
+                    )
+
+                self._registered_with_hub = registered
+                if not registered:
+                    self.url = self._instance_url
+                    if open_on_launch:
+                        open_url_in_browser(self._instance_url, use_subprocess=True)
 
     def shutdown(self) -> None:
         """
-        Frees resources, terminating the dashboard viewer process (if any) and unregistering from the tray manager (if applicable).
+        Unregister this instance from the dashboard hub (if registered).
         """
-        if self._dashboard_viewer_process is not None:
-            log.info("Stopping the dashboard viewer process ...")
-            self._dashboard_viewer_process.terminate()
-            self._dashboard_viewer_process = None
-
-        if self._mode == self.Mode.TRAY_MANAGER:
-            with self._tray_manager_lock:
+        with self._hub_lock:
+            if self._registered_with_hub:
                 SerenaDashboardTrayManager.unregister_instance(port=self._port)
+                self._registered_with_hub = False
 
     def update_active_project(self, active_project: Project | None) -> None:
         """
-        Updates the active project (where applicable).
+        Updates the active project on the dashboard hub (if registered).
 
         :param active_project: the currently active project or None if no project is active
         """
-        if self._mode == self.Mode.TRAY_MANAGER:
-            with self._tray_manager_lock:
+        with self._hub_lock:
+            if self._registered_with_hub:
                 project_name = active_project.project_name if active_project is not None else None
-                SerenaDashboardTrayManager.update_project(port=self._port, project=project_name)
+                project_path = str(active_project.project_root) if active_project is not None else None
+                SerenaDashboardTrayManager.update_project(port=self._port, project=project_name, project_path=project_path)
 
 
 class SerenaAgent:

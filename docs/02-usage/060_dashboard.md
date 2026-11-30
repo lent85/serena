@@ -19,16 +19,19 @@ Both can be configured in Serena's [configuration](050_configuration) file (`ser
 
 ## The Serena Dashboard
 
-The dashboard is a web application, which is opened in one of three ways:
+The dashboard is a single-window, tabbed web application that aggregates all running Serena project instances.
+Each active Serena instance appears as its own tab with live progress and color-coded status indicators, while global onboarding, news, registered projects, and global settings live in a dedicated **Intro** tab at the end of the tab bar.
+
+The single dashboard window is opened in one of three ways:
 
   * via a native application wrapper with accompanying tray icon (on supported platforms)
-  * via a tray manager that aggregates multiple instances (on supported platforms) 
+  * via a tray manager that aggregates all running instances and opens the unified dashboard in your browser (on supported platforms)
   * via your default web browser (supported on all platforms)
 
 Configure your preferred interface via the setting `web_dashboard_interface` in [Serena's global configuration file](global-config) (see below).
 
-By default, the dashboard can be accessed at `http://localhost:24282/dashboard/index.html`,
-but a higher port may be used if the default port is unavailable/multiple instances are running.
+By default, the unified hub dashboard can be accessed at `http://127.0.0.1:24224/dashboard/`
+(or directly per instance at `http://localhost:24282/dashboard/index.html`, using a higher port if multiple instances are running).
 
 ### Features
 
