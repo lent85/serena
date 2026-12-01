@@ -257,3 +257,27 @@ def test_hub_single_window_and_instance_aggregation(monkeypatch: pytest.MonkeyPa
     assert client.post("/unregister", json={"port": 24282}).status_code == 200
     after_resp = client.get("/api/instances").get_json()
     assert [i["port"] for i in after_resp["instances"]] == [24283]
+
+
+@pytest.mark.parametrize("persist,expect_shutdown", [(True, False), (False, True)])
+def test_hub_alive_check_respects_persist_when_empty(
+    monkeypatch: pytest.MonkeyPatch,
+    persist: bool,
+    expect_shutdown: bool,
+) -> None:
+    manager = SerenaDashboardTrayManager(enable_tray=False, persist=persist)
+
+    wait_calls = 0
+
+    def fake_wait(timeout: float | None = None) -> bool:
+        del timeout
+        nonlocal wait_calls
+        wait_calls += 1
+        if manager._shutdown_event.is_set():
+            return True
+        # allow initial delay + two check iterations before exiting when persist=True
+        return wait_calls >= 4
+
+    monkeypatch.setattr(manager._shutdown_event, "wait", fake_wait)
+    manager._alive_check_loop()
+    assert manager._shutdown_event.is_set() is expect_shutdown

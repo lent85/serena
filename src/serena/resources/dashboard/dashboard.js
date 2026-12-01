@@ -758,6 +758,7 @@ class Dashboard {
             url: '/api/instances?client_id=' + encodeURIComponent(this.clientId),
             type: 'GET',
             success: function (response) {
+                const prevTotalCount = self.instances.length;
                 const prevPrimaryCount = self.partitionInstances(self.instances).primaryInstances.length;
                 self.hubMode = response.mode || 'standalone';
                 self.instances = response.instances || [];
@@ -771,11 +772,17 @@ class Dashboard {
                     self.updateProjectSubbarStatus(currentInst);
                 }
 
-                // Refresh global Intro metadata once when first instance arrives
+                // Refresh global Intro metadata when first instance arrives or when last instance disconnects
                 if (!self.newsLoadedOnce && self.instances.length > 0) {
                     self.newsLoadedOnce = true;
                     self.loadNews();
                     self.loadIntroOverview();
+                } else if (prevTotalCount > 0 && self.instances.length === 0) {
+                    self.newsLoadedOnce = false;
+                    if (self.selectedTab === 'intro') {
+                        self.loadIntroOverview();
+                        self.loadNews();
+                    }
                 }
 
                 // Handle incoming focus request from tray click or open_dashboard tool

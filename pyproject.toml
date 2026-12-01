@@ -70,6 +70,9 @@ serena = "serena.cli:top_level"
 serena-agent = "serena.cli:top_level"
 serena-hooks = "serena.hooks:hook_commands"
 
+[project.gui-scripts]
+serena-dashboard-hub = "serena.cli:run_dashboard_hub"
+
 [project.optional-dependencies]
 dev = [
   "jinja2==3.1.6",

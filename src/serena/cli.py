@@ -622,6 +622,32 @@ class TopLevelCommands(AutoRegisteringGroup):
         viewer = SerenaDashboardViewer(url, width=width, height=height)
         viewer.run()
 
+    @staticmethod
+    @click.command(
+        "dashboard-hub",
+        help="Start the unified Serena dashboard hub server.",
+        context_settings={"max_content_width": _MAX_CONTENT_WIDTH},
+    )
+    @click.option(
+        "--persist/--no-persist",
+        default=True,
+        show_default=True,
+        help="Keep the hub running when no Serena instances are connected.",
+    )
+    @click.option("--tray/--no-tray", default=True, show_default=True, help="Show the Serena system tray icon.")
+    @click.option("--pywebview/--no-pywebview", default=False, show_default=True, help="Host the dashboard in a native pywebview window.")
+    @click.option("--start-minimized", is_flag=True, default=False, help="Start the pywebview window minimized.")
+    def dashboard_hub(persist: bool, tray: bool, pywebview: bool, start_minimized: bool) -> None:
+        from serena.dashboard.dashboard_tray_manager import SerenaDashboardTrayManager
+
+        manager = SerenaDashboardTrayManager(
+            enable_tray=tray,
+            use_pywebview=pywebview,
+            start_minimized=start_minimized,
+            persist=persist,
+        )
+        manager.run()
+
 
 class ModeCommands(AutoRegisteringGroup):
     """Group for 'mode' subcommands."""
@@ -1634,6 +1660,18 @@ _memories = MemoryCommands()
 
 # Expose so we can use this as an entrypoint
 top_level = TopLevelCommands()
+
+
+def run_dashboard_hub() -> None:
+    """GUI-subsystem entrypoint for running the persistent Serena dashboard hub."""
+    from serena.dashboard.dashboard_tray_manager import SerenaDashboardTrayManager
+
+    SerenaDashboardTrayManager(
+        enable_tray=True,
+        use_pywebview=False,
+        start_minimized=False,
+        persist=True,
+    ).run()
 
 # needed for the help script to work - register all subcommands to the top-level group
 for subgroup in (_mode, _context, _project, _config, _tools, _prompts, _memories):

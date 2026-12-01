@@ -1,10 +1,13 @@
 <#
 .SYNOPSIS
-    Builds a standalone wheel from this Serena workspace and installs/updates
-    the global `serena-agent` uv tool on this machine.
+    Builds a standalone wheel from this Serena workspace, installs/updates the
+    global `serena-agent` uv tool, and ensures the persistent Dashboard Hub
+    background task (`http://127.0.0.1:24224/dashboard/`) is running.
 #>
 [CmdletBinding()]
-param()
+param(
+    [switch]$NoHubService
+)
 
 $ErrorActionPreference = "Stop"
 
@@ -15,8 +18,10 @@ try {
 
 $RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
 $DistDir = Join-Path $RepoRoot "dist"
+$TaskName = "SerenaDashboardHub"
+$HubHealthUrl = "http://127.0.0.1:24224/health"
 
-Write-Host "==> [1/4] Building standalone wheel from $RepoRoot ..." -ForegroundColor Cyan
+Write-Host "==> [1/5] Building standalone wheel from $RepoRoot ..." -ForegroundColor Cyan
 Push-Location $RepoRoot
 try {
     & uv build --wheel --clear --out-dir $DistDir
@@ -34,7 +39,12 @@ if ($Wheels.Count -eq 0) {
 $WheelPath = $Wheels[0].FullName
 Write-Host "    Built: $WheelPath" -ForegroundColor Green
 
-Write-Host "==> [2/4] Checking for running Serena processes locking tool binaries ..." -ForegroundColor Cyan
+Write-Host "==> [2/5] Stopping existing Serena processes and Hub task ..." -ForegroundColor Cyan
+$ExistingTask = Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
+if ($ExistingTask) {
+    Stop-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
+}
+
 $ToolBaseDir = (& uv tool dir).Trim()
 if ($LASTEXITCODE -ne 0 -or -not $ToolBaseDir) {
     throw "Failed to determine uv tool dir"
@@ -79,15 +89,73 @@ if ($LockingProcs.Count -gt 0) {
     Write-Host "    No locking Serena processes found." -ForegroundColor DarkGray
 }
 
-Write-Host "==> [3/4] Installing/updating global serena-agent service via uv tool ..." -ForegroundColor Cyan
+Write-Host "==> [3/5] Installing/updating global serena-agent service via uv tool ..." -ForegroundColor Cyan
 & uv tool install --force --reinstall-package serena-agent --compile-bytecode $WheelPath
 if ($LASTEXITCODE -ne 0) {
     throw "uv tool install failed with exit code $LASTEXITCODE"
 }
 
-Write-Host "==> [4/4] Verifying installed Serena service ..." -ForegroundColor Cyan
 $ToolPython = Join-Path $ToolVenvDir "Scripts\python.exe"
 $SerenaExe = Join-Path $BinDir "serena.exe"
+$HubExe = Join-Path $BinDir "serena-dashboard-hub.exe"
+
+$HubStatusText = "skipped (-NoHubService)"
+if (-not $NoHubService) {
+    Write-Host "==> [4/5] Registering & starting persistent Dashboard Hub service ($TaskName) ..." -ForegroundColor Cyan
+    $ActionExe = if (Test-Path $HubExe) { $HubExe } else { Join-Path $ToolVenvDir "Scripts\pythonw.exe" }
+    $ActionArgs = if (Test-Path $HubExe) { $null } else { "-c `"from serena.cli import run_dashboard_hub; run_dashboard_hub()`"" }
+
+    try {
+        $CurrentUser = [Security.Principal.WindowsIdentity]::GetCurrent().Name
+        $Action = if ($ActionArgs) {
+            New-ScheduledTaskAction -Execute $ActionExe -Argument $ActionArgs
+        } else {
+            New-ScheduledTaskAction -Execute $ActionExe
+        }
+        $Trigger = New-ScheduledTaskTrigger -AtLogOn -User $CurrentUser
+        $Principal = New-ScheduledTaskPrincipal -UserId $CurrentUser -LogonType Interactive -RunLevel Limited
+        $Settings = New-ScheduledTaskSettingsSet `
+            -AllowStartIfOnBatteries `
+            -DontStopIfGoingOnBatteries `
+            -ExecutionTimeLimit ([TimeSpan]::Zero) `
+            -MultipleInstances IgnoreNew `
+            -StartWhenAvailable
+
+        Register-ScheduledTask `
+            -TaskName $TaskName `
+            -Action $Action `
+            -Trigger $Trigger `
+            -Principal $Principal `
+            -Settings $Settings `
+            -Description "Persistent Serena unified dashboard hub (http://127.0.0.1:24224/dashboard/)" `
+            -Force | Out-Null
+
+        Start-ScheduledTask -TaskName $TaskName
+    } catch {
+        Write-Warning "Could not register Scheduled Task '$TaskName' ($_); starting Hub directly in background."
+        if ($ActionArgs) {
+            Start-Process -FilePath $ActionExe -ArgumentList $ActionArgs -WindowStyle Hidden | Out-Null
+        } else {
+            Start-Process -FilePath $ActionExe -WindowStyle Hidden | Out-Null
+        }
+    }
+
+    $HubAlive = $false
+    for ($i = 0; $i -lt 25; $i++) {
+        try {
+            $resp = Invoke-RestMethod -Uri $HubHealthUrl -TimeoutSec 1
+            if ($resp.status -eq "alive") {
+                $HubAlive = $true
+                break
+            }
+        } catch {
+        }
+        Start-Sleep -Milliseconds 200
+    }
+    $HubStatusText = if ($HubAlive) { "running at http://127.0.0.1:24224/dashboard/" } else { "started (waiting for health check)" }
+}
+
+Write-Host "==> [5/5] Verifying installed Serena service ..." -ForegroundColor Cyan
 $VersionOut = (& $SerenaExe --version)
 if ($LASTEXITCODE -ne 0) {
     throw "Verification failed running $SerenaExe --version"
@@ -102,6 +170,7 @@ Write-Host "Serena service is ready!" -ForegroundColor Green
 Write-Host "  Version : $VersionOut"
 Write-Host "  Command : $SerenaExe"
 Write-Host "  Package : $PackageLoc"
+Write-Host "  Hub     : $HubStatusText"
 if ($StoppedCount -gt 0) {
     Write-Host ""
     Write-Host "Note: $StoppedCount running Serena MCP process(es) were stopped during update. Reload Serena MCP in any open IDE windows if needed." -ForegroundColor Yellow

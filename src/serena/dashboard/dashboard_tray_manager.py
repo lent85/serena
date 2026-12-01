@@ -108,6 +108,7 @@ class SerenaDashboardTrayManager:
         enable_tray: bool = True,
         use_pywebview: bool = False,
         start_minimized: bool = False,
+        persist: bool = False,
     ) -> None:
         """
         NOTE: This constructor is also called in `ensure_running` via string execution.
@@ -115,6 +116,7 @@ class SerenaDashboardTrayManager:
         :param enable_tray: whether to display a system tray icon
         :param use_pywebview: whether to host the single unified dashboard inside a pywebview window
         :param start_minimized: whether a pywebview window should start minimized
+        :param persist: whether to keep the hub running when no Serena instances are connected
         """
         self._instances: dict[int, TrayManagedInstance] = {}
         self._lock = threading.Lock()
@@ -123,6 +125,7 @@ class SerenaDashboardTrayManager:
         self._enable_tray = enable_tray
         self._use_pywebview = use_pywebview
         self._start_minimized = start_minimized
+        self._persist = persist
         self._viewer: SerenaDashboardViewer | None = None
         self._active_clients: dict[str, float] = {}
         self._last_browser_launch_at: float = 0.0
@@ -388,7 +391,10 @@ class SerenaDashboardTrayManager:
             instances = list(self._instances.values())
 
         if not instances:
-            return (Item("No instances", None, enabled=False),)
+            return (
+                Item("Open Dashboard", lambda _icon, _item: self._open_dashboard(focus_existing=True), default=True),
+                Item("No active instances", None, enabled=False),
+            )
 
         is_single = len(instances) == 1
         items: list[Any] = []
@@ -492,7 +498,7 @@ class SerenaDashboardTrayManager:
 
                 with self._lock:
                     remaining = len(self._instances)
-                if remaining == 0:
+                if remaining == 0 and not self._persist:
                     log.info("No dashboard instances remaining; shutting down dashboard hub")
                     self._shutdown_hub()
                     return
@@ -666,11 +672,16 @@ class SerenaDashboardTrayManager:
                 if sys.platform == "win32":
                     CREATE_NEW_PROCESS_GROUP = 0x00000200
                     CREATE_NO_WINDOW = 0x08000000
-                    kwargs["creationflags"] = CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW
+                    CREATE_BREAKAWAY_FROM_JOB = 0x01000000
+                    base_flags = CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW
+                    try:
+                        # break away from parent IDE/debugger Job Objects so stopping debug does not kill the shared hub
+                        subprocess.Popen(cmd, creationflags=base_flags | CREATE_BREAKAWAY_FROM_JOB, **kwargs)
+                    except OSError:
+                        subprocess.Popen(cmd, creationflags=base_flags, **kwargs)
                 else:
                     kwargs["start_new_session"] = True
-
-                subprocess.Popen(cmd, **kwargs)
+                    subprocess.Popen(cmd, **kwargs)
 
                 for _ in range(50):
                     time.sleep(0.1)
