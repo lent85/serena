@@ -1,0 +1,40 @@
+{
+    "version": "0.2.0",
+    "configurations": [
+        {
+            "name": "Serena: Build & Update Service",
+            "type": "node-terminal",
+            "request": "launch",
+            "command": "powershell -NoProfile -ExecutionPolicy Bypass -File \"${workspaceFolder}/scripts/build_service.ps1\"",
+            "cwd": "${workspaceFolder}"
+        },
+        {
+            "name": "Serena: Build & Update Service (Linux)",
+            "type": "node-terminal",
+            "request": "launch",
+            "command": "bash \"${workspaceFolder}/scripts/build_service.sh\"",
+            "cwd": "${workspaceFolder}"
+        },
+        {
+            // Use IntelliSense to find out which attributes exist for C# debugging
+            // Use hover for the description of the existing attributes
+            // For further information visit https://github.com/dotnet/vscode-csharp/blob/main/debugger-launchjson.md
+            "name": ".NET Core Launch (console)",
+            "type": "coreclr",
+            "request": "launch",
+            "preLaunchTask": "build",
+            // If you have changed target frameworks, make sure to update the program path.
+            "program": "${workspaceFolder}/test/resources/repos/csharp/test_repo/bin/Debug/net8.0/TestProject.dll",
+            "args": [],
+            "cwd": "${workspaceFolder}/test/resources/repos/csharp/test_repo",
+            // For more information about the 'console' field, see https://aka.ms/VSCode-CS-LaunchJson-Console
+            "console": "internalConsole",
+            "stopAtEntry": false
+        },
+        {
+            "name": ".NET Core Attach",
+            "type": "coreclr",
+            "request": "attach"
+        }
+    ]
+}

@@ -18,6 +18,9 @@ to be provided manually, this is mentioned in the notes below the respective lan
 (install-serena)=
 ## Installing and Initialising Serena
 
+For a local checkout with a persistent Dashboard Hub on Ubuntu, see
+[Build and run the local Serena Dashboard Hub on Ubuntu](011_ubuntu_local_service.md).
+
 With `uv` installed and on your PATH, install Serena with this command:
 
     uv tool install -p 3.13 serena-agent

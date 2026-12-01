@@ -220,7 +220,8 @@ pylint.html
 *.tmp
 tmp/
 
-.vscode/
+# Keep local VS Code tasks private.
+.vscode/tasks.json
 
 # Claude settings
 /.claude
