@@ -642,7 +642,7 @@ class Dashboard {
         }
 
         const hasNativePopover = Object.hasOwn(HTMLElement.prototype, 'popover');
-        const supportsAnchorPosition = hasNativePopover && typeof CSS !== 'undefined' && CSS.supports && CSS.supports('position-area: block-end');
+        const supportsAnchorPosition = typeof CSS !== 'undefined' && CSS.supports && CSS.supports('position-area: block-end');
 
         const syncExpanded = isOpen => {
             trigger.setAttribute('aria-expanded', isOpen ? 'true' : 'false');
@@ -658,19 +658,19 @@ class Dashboard {
         } else {
             trigger.addEventListener('click', event => {
                 event.stopPropagation();
-                const isOpen = !popover.classList.contains('is-open');
-                popover.classList.toggle('is-open', isOpen);
+                const isOpen = !popover.classList.contains(':popover-open');
+                popover.classList.toggle(':popover-open', isOpen);
                 syncExpanded(isOpen);
             });
             document.addEventListener('click', event => {
-                if (popover.classList.contains('is-open') &&
+                if (popover.classList.contains(':popover-open') &&
                     !popover.contains(event.target) &&
                     !trigger.contains(event.target)) {
                     self.hideIdleAgentsPopover();
                 }
             });
             document.addEventListener('keydown', event => {
-                if (event.key === 'Escape' && popover.classList.contains('is-open')) {
+                if (event.key === 'Escape' && popover.classList.contains(':popover-open')) {
                     self.hideIdleAgentsPopover();
                     trigger.focus({preventScroll: true});
                 }
@@ -679,7 +679,7 @@ class Dashboard {
 
         if (!supportsAnchorPosition) {
             window.addEventListener('resize', () => {
-                const isOpen = hasNativePopover ? popover.matches(':popover-open') : popover.classList.contains('is-open');
+                const isOpen = hasNativePopover ? popover.matches(':popover-open') : popover.classList.contains(':popover-open');
                 if (isOpen) {
                     self.repositionIdleAgentsPopover();
                 }
@@ -734,7 +734,7 @@ class Dashboard {
                 popover.hidePopover();
             }
         } else {
-            popover.classList.remove('is-open');
+            popover.classList.remove(':popover-open');
             trigger?.setAttribute('aria-expanded', 'false');
         }
     }
@@ -3123,9 +3123,6 @@ class Dashboard {
             return;
         }
         const inst = this.getSelectedInstance();
-        if (!inst) {
-            return;
-        }
         const targetLabel = this.activeProjectName || 'this Serena server';
         const self = this;
 
