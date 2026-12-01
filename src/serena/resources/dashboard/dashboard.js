@@ -334,7 +334,15 @@ class Dashboard {
 
         // jQuery elements
         this.$projectTabsList = $('#project-tabs-list');
+        this.$idleAgentsGroup = $('#idle-agents-group');
+        this.$idleAgentsBtn = $('#idle-agents-btn');
+        this.$idleAgentsCount = $('#idle-agents-count');
+        this.$idleAgentsPopover = $('#idle-agents-popover');
+        this.$idleAgentsList = $('#idle-agents-list');
+        this.$idleAgentsShutdownAllBtn = $('#idle-agents-shutdown-all-btn');
+        this.$tabDivider = $('#tab-divider');
         this.$tabIntro = $('#tab-intro');
+        this.lastIdleAgentsSignature = null;
         this.$introUnreadDot = $('#intro-unread-dot');
         this.$workspaceProject = $('#workspace-project');
         this.$workspaceIntro = $('#workspace-intro');
@@ -435,6 +443,7 @@ class Dashboard {
                 self.selectProjectTab(port);
             }
         });
+        this.bindIdleAgentsPopover();
         this.$projectShutdownBtn.click(() => this.shutdown());
 
         // Intro tab handlers
@@ -607,6 +616,137 @@ class Dashboard {
         this.instancesPollInterval = setInterval(this.pollInstances.bind(this), 1000);
     }
 
+    isIdleUnassignedInstance(inst) {
+        return !inst.project && (inst.state || 'idle') === 'idle';
+    }
+
+    partitionInstances(instances) {
+        const primaryInstances = [];
+        const idleUnassignedInstances = [];
+        instances.forEach(inst => {
+            if (this.isIdleUnassignedInstance(inst)) {
+                idleUnassignedInstances.push(inst);
+            } else {
+                primaryInstances.push(inst);
+            }
+        });
+        return {primaryInstances, idleUnassignedInstances};
+    }
+
+    bindIdleAgentsPopover() {
+        const self = this;
+        const trigger = this.$idleAgentsBtn.get(0);
+        const popover = this.$idleAgentsPopover.get(0);
+        if (!trigger || !popover) {
+            return;
+        }
+
+        const hasNativePopover = Object.hasOwn(HTMLElement.prototype, 'popover');
+        const supportsAnchorPosition = hasNativePopover && typeof CSS !== 'undefined' && CSS.supports && CSS.supports('position-area: block-end');
+
+        const syncExpanded = isOpen => {
+            trigger.setAttribute('aria-expanded', isOpen ? 'true' : 'false');
+            if (isOpen && !supportsAnchorPosition) {
+                self.repositionIdleAgentsPopover();
+            }
+        };
+
+        if (hasNativePopover) {
+            popover.addEventListener('toggle', event => {
+                syncExpanded(event.newState === 'open');
+            });
+        } else {
+            trigger.addEventListener('click', event => {
+                event.stopPropagation();
+                const isOpen = !popover.classList.contains('is-open');
+                popover.classList.toggle('is-open', isOpen);
+                syncExpanded(isOpen);
+            });
+            document.addEventListener('click', event => {
+                if (popover.classList.contains('is-open') &&
+                    !popover.contains(event.target) &&
+                    !trigger.contains(event.target)) {
+                    self.hideIdleAgentsPopover();
+                }
+            });
+            document.addEventListener('keydown', event => {
+                if (event.key === 'Escape' && popover.classList.contains('is-open')) {
+                    self.hideIdleAgentsPopover();
+                    trigger.focus({preventScroll: true});
+                }
+            });
+        }
+
+        if (!supportsAnchorPosition) {
+            window.addEventListener('resize', () => {
+                const isOpen = hasNativePopover ? popover.matches(':popover-open') : popover.classList.contains('is-open');
+                if (isOpen) {
+                    self.repositionIdleAgentsPopover();
+                }
+            });
+        }
+
+        this.$idleAgentsList.on('click', '.idle-agent-select-btn', function () {
+            const port = Number($(this).closest('.idle-agent-row').attr('data-port'));
+            if (!Number.isNaN(port)) {
+                self.selectProjectTab(port);
+                self.hideIdleAgentsPopover();
+            }
+        });
+
+        this.$idleAgentsList.on('click', '.idle-agent-shutdown-btn', function (event) {
+            event.stopPropagation();
+            const port = Number($(this).closest('.idle-agent-row').attr('data-port'));
+            if (!Number.isNaN(port)) {
+                self.shutdownInstance(port);
+            }
+        });
+
+        this.$idleAgentsShutdownAllBtn.click(() => this.shutdownAllIdleInstances());
+    }
+
+    repositionIdleAgentsPopover() {
+        const trigger = this.$idleAgentsBtn.get(0);
+        const popover = this.$idleAgentsPopover.get(0);
+        if (!trigger || !popover) {
+            return;
+        }
+        const anchorRect = trigger.getBoundingClientRect();
+        const popoverRect = popover.getBoundingClientRect();
+        const margin = 12;
+        const left = Math.max(margin, Math.min(anchorRect.left, window.innerWidth - popoverRect.width - margin));
+        const belowTop = anchorRect.bottom + 6;
+        const top = belowTop + popoverRect.height + margin <= window.innerHeight
+            ? belowTop
+            : Math.max(margin, anchorRect.top - popoverRect.height - 6);
+        popover.style.left = `${left}px`;
+        popover.style.top = `${top}px`;
+    }
+
+    hideIdleAgentsPopover() {
+        const popover = this.$idleAgentsPopover.get(0);
+        const trigger = this.$idleAgentsBtn.get(0);
+        if (!popover) {
+            return;
+        }
+        if (Object.hasOwn(HTMLElement.prototype, 'popover')) {
+            if (popover.matches(':popover-open')) {
+                popover.hidePopover();
+            }
+        } else {
+            popover.classList.remove('is-open');
+            trigger?.setAttribute('aria-expanded', 'false');
+        }
+    }
+
+    formatInstanceStartTime(startedAt) {
+        if (!startedAt || typeof startedAt !== 'string') {
+            return '';
+        }
+        const match = /T(\d{2}:\d{2}:\d{2})/.exec(startedAt);
+        return match ? match[1] : startedAt;
+    }
+
     pollInstances() {
         if (this.waitingForInstancesPoll) {
             return;
@@ -618,11 +758,12 @@ class Dashboard {
             url: '/api/instances?client_id=' + encodeURIComponent(this.clientId),
             type: 'GET',
             success: function (response) {
-                const prevCount = self.instances.length;
+                const prevPrimaryCount = self.partitionInstances(self.instances).primaryInstances.length;
                 self.hubMode = response.mode || 'standalone';
                 self.instances = response.instances || [];
+                const {primaryInstances, idleUnassignedInstances} = self.partitionInstances(self.instances);
 
-                self.reconcileProjectTabs(self.instances);
+                self.reconcileProjectTabs(primaryInstances, idleUnassignedInstances);
 
                 // Update subbar status pill for active project tab
                 const currentInst = self.getSelectedInstance();
@@ -648,29 +789,29 @@ class Dashboard {
                     }
                 }
 
-                // Initial tab selection
+                // Initial tab selection: prefer project/active tabs, otherwise land on Intro rather than an idle SerenaAgent
                 if (self.selectedTab === null) {
                     const hashPort = self.parsePortFromHash();
                     if (hashPort !== null && self.instances.some(inst => inst.port === hashPort)) {
                         self.selectProjectTab(hashPort);
-                    } else if (self.instances.length > 0) {
-                        self.selectProjectTab(self.instances[0].port);
+                    } else if (primaryInstances.length > 0) {
+                        self.selectProjectTab(primaryInstances[0].port);
                     } else {
                         self.selectIntroTab(false);
                     }
                     return;
                 }
 
-                // Auto-select first project when transitioning from 0 -> 1+ instances unless user chose Intro
-                if (prevCount === 0 && self.instances.length > 0 && self.selectedTab === 'intro' && !self.userExplicitlySelectedIntro) {
-                    self.selectProjectTab(self.instances[0].port);
+                // Auto-select first project when transitioning from 0 -> 1+ primary instances unless user chose Intro
+                if (prevPrimaryCount === 0 && primaryInstances.length > 0 && self.selectedTab === 'intro' && !self.userExplicitlySelectedIntro) {
+                    self.selectProjectTab(primaryInstances[0].port);
                     return;
                 }
 
-                // If currently selected project disappeared, move cleanly to another project or Intro
+                // If currently selected project disappeared, move cleanly to another primary project or Intro
                 if (typeof self.selectedTab === 'number' && !self.instances.some(inst => inst.port === self.selectedTab)) {
-                    if (self.instances.length > 0) {
-                        self.selectProjectTab(self.instances[0].port);
+                    if (primaryInstances.length > 0) {
+                        self.selectProjectTab(primaryInstances[0].port);
                     } else {
                         self.selectIntroTab(false);
                     }
@@ -696,11 +837,11 @@ class Dashboard {
         return match ? Number(match[1]) : null;
     }
 
-    reconcileProjectTabs(instances) {
+    reconcileProjectTabs(primaryInstances, idleUnassignedInstances = []) {
         const $list = this.$projectTabsList;
-        const activePorts = new Set(instances.map(inst => String(inst.port)));
+        const activePorts = new Set(primaryInstances.map(inst => String(inst.port)));
 
-        // Remove tabs for stopped instances
+        // Remove tabs for stopped or grouped idle instances
         $list.children('.project-tab').each(function () {
             const portAttr = $(this).attr('data-port');
             if (!activePorts.has(portAttr)) {
@@ -710,13 +851,13 @@ class Dashboard {
 
         // Disambiguate duplicate project names with #2, #3 suffixes
         const seenCounts = {};
-        const displayLabels = instances.map(inst => {
+        const displayLabels = primaryInstances.map(inst => {
             const base = inst.project || 'SerenaAgent';
             seenCounts[base] = (seenCounts[base] || 0) + 1;
             return seenCounts[base] > 1 ? `${base} #${seenCounts[base]}` : base;
         });
 
-        instances.forEach((inst, index) => {
+        primaryInstances.forEach((inst, index) => {
             const portStr = String(inst.port);
             const label = displayLabels[index];
             const state = inst.state || 'idle';
@@ -781,6 +922,68 @@ class Dashboard {
             }
             $tab.attr('title', tooltipParts.join(' — '));
         });
+
+        this.reconcileIdleAgentsPopover(idleUnassignedInstances);
+        this.$tabDivider.toggle(primaryInstances.length > 0 || idleUnassignedInstances.length > 0);
+    }
+
+    reconcileIdleAgentsPopover(idleInstances) {
+        if (!idleInstances || idleInstances.length === 0) {
+            this.hideIdleAgentsPopover();
+            this.$idleAgentsGroup.hide();
+            this.$idleAgentsBtn.removeClass('active');
+            this.$idleAgentsList.empty();
+            this.lastIdleAgentsSignature = null;
+            return;
+        }
+
+        const hasSelectedIdle = idleInstances.some(inst => inst.port === this.selectedTab);
+        this.$idleAgentsCount.text(String(idleInstances.length));
+        this.$idleAgentsBtn.toggleClass('active', hasSelectedIdle);
+        this.$idleAgentsShutdownAllBtn.toggle(idleInstances.length > 1);
+        this.$idleAgentsGroup.show();
+
+        const signature = idleInstances
+            .map(inst => `${inst.port}:${inst.started_at || ''}:${this.selectedTab === inst.port ? 1 : 0}`)
+            .join('|');
+        if (signature === this.lastIdleAgentsSignature) {
+            return;
+        }
+        this.lastIdleAgentsSignature = signature;
+
+        const self = this;
+        const $list = this.$idleAgentsList;
+        $list.empty();
+
+        idleInstances.forEach((inst, index) => {
+            const label = idleInstances.length > 1 ? `SerenaAgent #${index + 1}` : 'SerenaAgent';
+            const started = self.formatInstanceStartTime(inst.started_at);
+            const subText = started ? `port ${inst.port} · ${started}` : `port ${inst.port}`;
+            const isSelected = self.selectedTab === inst.port;
+
+            const $row = $('<div class="idle-agent-row">').attr('data-port', String(inst.port));
+            if (isSelected) {
+                $row.addClass('active');
+            }
+
+            const $selectBtn = $('<button class="idle-agent-select-btn" type="button">');
+            if (isSelected) {
+                $selectBtn.attr('aria-current', 'true');
+            }
+            $selectBtn.append('<span class="tab-status-dot no-project" aria-hidden="true"></span>');
+            const $meta = $('<span class="idle-agent-meta">');
+            $meta.append($('<span class="idle-agent-name">').text(label));
+            $meta.append($('<span class="idle-agent-sub">').text(subText));
+            $selectBtn.append($meta);
+
+            const $shutdownBtn = $('<button class="idle-agent-shutdown-btn" type="button">')
+                .attr('title', `Shutdown ${label} (port ${inst.port})`)
+                .attr('aria-label', `Shutdown ${label} on port ${inst.port}`)
+                .text('×');
+
+            $row.append($selectBtn, $shutdownBtn);
+            $list.append($row);
+        });
     }
 
     selectProjectTab(port) {
@@ -806,6 +1009,8 @@ class Dashboard {
             const matches = Number($(this).attr('data-port')) === port;
             $(this).toggleClass('active', matches).attr('aria-selected', matches ? 'true' : 'false');
         });
+        const {idleUnassignedInstances} = this.partitionInstances(this.instances);
+        this.reconcileIdleAgentsPopover(idleUnassignedInstances);
 
         this.$workspaceIntro.hide();
         this.$workspaceProject.show();
@@ -876,6 +1081,8 @@ class Dashboard {
 
         this.$projectTabsList.children('.project-tab').removeClass('active').attr('aria-selected', 'false');
         this.$tabIntro.addClass('active').attr('aria-selected', 'true');
+        const {idleUnassignedInstances} = this.partitionInstances(this.instances);
+        this.reconcileIdleAgentsPopover(idleUnassignedInstances);
 
         this.$workspaceProject.hide();
         this.$workspaceIntro.show();
@@ -2902,20 +3109,28 @@ class Dashboard {
 
     // ===== Shutdown Method =====
 
+    sendShutdownRequest(inst) {
+        const base = inst && inst.api_base ? inst.api_base : '';
+        return $.ajax({
+            url: base + '/shutdown',
+            type: 'PUT',
+            contentType: 'application/json'
+        });
+    }
+
     shutdown() {
         if (typeof this.selectedTab !== 'number') {
             return;
         }
-        const self = this;
+        const inst = this.getSelectedInstance();
+        if (!inst) {
+            return;
+        }
         const targetLabel = this.activeProjectName || 'this Serena server';
-        const shutdownUrl = this.apiUrl('/shutdown');
+        const self = this;
 
         if (confirm(`This will shut down the Serena server for ${targetLabel}.`)) {
-            $.ajax({
-                url: shutdownUrl,
-                type: 'PUT',
-                contentType: 'application/json'
-            });
+            this.sendShutdownRequest(inst);
             this.$projectStatusPill.text('Shutting down...');
             if (this.hubMode === 'hub') {
                 setTimeout(() => {
@@ -2927,6 +3142,44 @@ class Dashboard {
                     window.close();
                 }, 1000);
             }
+        }
+    }
+
+    shutdownInstance(port) {
+        const inst = this.instances.find(i => i.port === port);
+        if (!inst) {
+            return;
+        }
+        const label = inst.project || `SerenaAgent (port ${port})`;
+        if (!confirm(`This will shut down ${label}.`)) {
+            return;
+        }
+        const self = this;
+        this.sendShutdownRequest(inst);
+        if (this.hubMode === 'hub') {
+            setTimeout(() => {
+                self.pollInstances();
+            }, 400);
+        }
+    }
+
+    shutdownAllIdleInstances() {
+        const {idleUnassignedInstances} = this.partitionInstances(this.instances);
+        if (idleUnassignedInstances.length === 0) {
+            return;
+        }
+        if (!confirm(`This will shut down all ${idleUnassignedInstances.length} idle unassigned Serena agents.`)) {
+            return;
+        }
+        const self = this;
+        idleUnassignedInstances.forEach(inst => {
+            this.sendShutdownRequest(inst);
+        });
+        this.hideIdleAgentsPopover();
+        if (this.hubMode === 'hub') {
+            setTimeout(() => {
+                self.pollInstances();
+            }, 400);
         }
     }
 }

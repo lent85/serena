@@ -28,7 +28,24 @@
 
     <nav id="workspace-tabs" class="workspace-tabs" role="tablist" aria-label="Projects and Intro">
         <div id="project-tabs-list" class="project-tabs-list"></div>
-        <span class="tab-divider" aria-hidden="true"></span>
+        <div id="idle-agents-group" class="idle-agents-group" style="display:none">
+            <button id="idle-agents-btn" class="workspace-tab idle-agents-trigger" type="button"
+                    popovertarget="idle-agents-popover" aria-expanded="false"
+                    title="Idle Serena agents with no active project">
+                <span class="tab-status-dot no-project" aria-hidden="true"></span>
+                <span class="tab-label">Idle</span>
+                <span id="idle-agents-count" class="idle-agents-count">0</span>
+                <span class="idle-agents-caret" aria-hidden="true">▾</span>
+            </button>
+            <div id="idle-agents-popover" class="idle-agents-popover" popover="auto" aria-label="Idle unassigned Serena agents">
+                <div class="idle-agents-popover-header">
+                    <span class="idle-agents-popover-title">Idle Agents (no project)</span>
+                    <button id="idle-agents-shutdown-all-btn" class="idle-agents-shutdown-all-btn" type="button" style="display:none">Shutdown all</button>
+                </div>
+                <div id="idle-agents-list" class="idle-agents-list"></div>
+            </div>
+        </div>
+        <span id="tab-divider" class="tab-divider" aria-hidden="true" style="display:none"></span>
         <button id="tab-intro" class="workspace-tab intro-tab" role="tab" aria-selected="false" data-tab="intro" type="button" title="Serena Intro, News, Global Config &amp; Registered Projects">
             <span class="tab-intro-icon" aria-hidden="true">✦</span>
             <span class="tab-label">Intro</span>
