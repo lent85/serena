@@ -129,6 +129,7 @@ class SerenaDashboardTrayManager:
         self._viewer: SerenaDashboardViewer | None = None
         self._active_clients: dict[str, float] = {}
         self._last_browser_launch_at: float = 0.0
+        self._startup_open_requested = False
         self._focus_request_seq: int = 0
         self._focus_request_port: int | None = None
         self._shutdown_event = threading.Event()
@@ -191,10 +192,13 @@ class SerenaDashboardTrayManager:
             log.info("Registering instance on port %d (project=%s)", instance.port, instance.project)
             with self._lock:
                 self._instances[instance.port] = instance
+                open_on_startup = data.get("open_viewer", False) and not self._startup_open_requested
+                if open_on_startup:
+                    self._startup_open_requested = True
             self._update_menu()
 
             # open the single window only if no window is already open
-            if data.get("open_viewer", False):
+            if open_on_startup:
                 self._open_dashboard(focus_port=instance.port, focus_existing=False)
 
             return {"status": "registered"}

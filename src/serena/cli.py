@@ -1673,6 +1673,7 @@ def run_dashboard_hub() -> None:
         persist=True,
     ).run()
 
+
 # needed for the help script to work - register all subcommands to the top-level group
 for subgroup in (_mode, _context, _project, _config, _tools, _prompts, _memories):
     top_level.add_command(subgroup)

@@ -558,8 +558,6 @@ class DashboardManager:
                 self._registered_with_hub = registered
                 if not registered:
                     self.url = self._instance_url
-                    if open_on_launch:
-                        open_url_in_browser(self._instance_url, use_subprocess=True)
 
     def shutdown(self) -> None:
         """
